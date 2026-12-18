@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">清屏</string>
+    <string name="accessibility_description">识别其他应用中明确的广告提示和跳过控件；仅在满足规则时尝试点击跳过。</string>
+</resources>
