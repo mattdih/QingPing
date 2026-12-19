@@ -39,8 +39,8 @@ class AdAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         val actionKey = "$pkg|$bounds"
 
-        // 同一个位置3秒内只尝试点击一次。
-        if (actionKey == lastActionKey && now - lastActionAt < 3000L) {
+        // 同一个位置1秒内只尝试点击一次。
+        if (actionKey == lastActionKey && now - lastActionAt < 1000L) {
             return
         }
 
