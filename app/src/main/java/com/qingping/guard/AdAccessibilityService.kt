@@ -29,7 +29,6 @@ class AdAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || !StatsStore.isEnabled(this)) return
 
-        // 记录服务收到的事件。
         StatsStore.event(this)
 
         val pkg = event.packageName?.toString() ?: return
@@ -48,7 +47,6 @@ class AdAccessibilityService : AccessibilityService() {
 
         collectNodes(root, candidates, 0)
 
-        // 找到跳过文字。
         if (candidates.isNotEmpty()) {
             StatsStore.skipText(this)
         }
@@ -56,9 +54,24 @@ class AdAccessibilityService : AccessibilityService() {
         val screen = Rect()
         root.getBoundsInScreen(screen)
 
+        if (screen.isEmpty) {
+            screen.set(
+                0, 0,
+                resources.displayMetrics.widthPixels,
+                resources.displayMetrics.heightPixels
+            )
+        }
+
+        // 不再限制必须位于右上角，兼容左下角跳过按钮。
         val candidate = candidates
             .filter { isSafeSkipNode(it) }
-            .filter { isTopRight(it, screen) }
+            .filter {
+                val bounds = Rect()
+                it.getBoundsInScreen(bounds)
+                !bounds.isEmpty &&
+                    bounds.width() < screen.width() * 0.45f &&
+                    bounds.height() < screen.height() * 0.25f
+            }
             .maxByOrNull { getLabel(it).length } ?: return
 
         val bounds = Rect()
@@ -85,9 +98,13 @@ class AdAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 控件点击失败时，尝试点击文字所在位置。
+        // 优先点击文字节点中心。
+        clickAt(bounds.exactCenterX(), bounds.exactCenterY())
+    }
+
+    private fun clickAt(x: Float, y: Float) {
         val path = Path().apply {
-            moveTo(bounds.exactCenterX(), bounds.exactCenterY())
+            moveTo(x, y)
         }
 
         val gesture = GestureDescription.Builder()
@@ -153,22 +170,6 @@ class AdAccessibilityService : AccessibilityService() {
         if (unsafeLabels.any { label.contains(it) }) return false
 
         return true
-    }
-
-    private fun isTopRight(
-        node: AccessibilityNodeInfo,
-        screen: Rect
-    ): Boolean {
-        val bounds = Rect()
-        node.getBoundsInScreen(bounds)
-
-        if (screen.width() <= 0 || screen.height() <= 0) return false
-        if (bounds.isEmpty) return false
-
-        return bounds.centerX() > screen.left + screen.width() * 0.55f &&
-            bounds.centerY() < screen.top + screen.height() * 0.40f &&
-            bounds.width() < screen.width() * 0.35f &&
-            bounds.height() < screen.height() * 0.18f
     }
 
     private fun findClickableAncestor(
