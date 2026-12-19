@@ -1,3 +1,4 @@
+
 package com.qingping.guard
 
 import android.app.Activity
@@ -6,7 +7,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -45,6 +45,7 @@ class MainActivity : Activity() {
             setTextColor(0xFF172033.toInt())
             setTypeface(null, android.graphics.Typeface.BOLD)
         })
+
         root.addView(TextView(this).apply {
             text = "本地广告辅助识别与拦截"
             textSize = 14f
@@ -80,6 +81,7 @@ class MainActivity : Activity() {
         addButton(root, "开启 / 管理无障碍服务") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
+
         addButton(root, "打开使用情况访问设置（可选）") {
             try {
                 startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -89,6 +91,7 @@ class MainActivity : Activity() {
         }
 
         root.addView(sectionTitle("拦截统计"))
+
         statsText = TextView(this).apply {
             textSize = 15f
             setTextColor(0xFF253047.toInt())
@@ -98,6 +101,7 @@ class MainActivity : Activity() {
         root.addView(statsText, matchWrap())
 
         addButton(root, "刷新统计") { refresh() }
+
         addButton(root, "清空统计数据") {
             StatsStore.clear(this)
             refresh()
@@ -105,12 +109,13 @@ class MainActivity : Activity() {
         }
 
         root.addView(sectionTitle("使用说明"))
+
         root.addView(TextView(this).apply {
-            text = "1. 点击上方按钮进入系统无障碍设置，找到“清屏广告识别服务”并手动开启。\n\n" +
-                "2. 返回清屏，确认“启用广告识别规则”已打开。\n\n" +
-                "3. 当其他应用页面同时包含广告标记和明确的跳过文字时，清屏才会尝试点击跳过控件。\n\n" +
+            text = "1. 在系统无障碍设置中手动开启“清屏广告识别服务”。\n\n" +
+                "2. 返回清屏，确认广告识别规则已开启。\n\n" +
+                "3. 诊断数据用于判断服务是否收到事件、是否读到跳过文字，以及点击执行情况。\n\n" +
                 "4. 统计保存在本机，不上传数据。\n\n" +
-                "注意：本版本是规则识别 MVP，不支持保证拦截所有广告；不能可靠阻止任意广告链接跳转。部分图片广告、自绘界面和受保护窗口无法识别。"
+                "注意：部分图片广告、自绘界面和受保护窗口可能无法识别。本版本不能保证拦截所有广告。"
             textSize = 14f
             setTextColor(0xFF596579.toInt())
             setPadding(0, dp(8), 0, dp(18))
@@ -129,30 +134,50 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val enabled = isAccessibilityEnabled()
+
         statusText.text = if (enabled) {
             "服务状态：系统无障碍服务已启用"
         } else {
             "服务状态：尚未启用无障碍服务\n请点击下方按钮，在系统设置中手动开启。"
         }
-        statsText.text = "检测到疑似广告：${StatsStore.detectedCount(this)} 次\n" +
+
+        statsText.text =
+            "检测到疑似广告：${StatsStore.detectedCount(this)} 次\n" +
             "成功执行跳过：${StatsStore.successCount(this)} 次\n" +
             "未能执行跳过：${StatsStore.failedCount(this)} 次\n" +
-            "最近检测应用：${StatsStore.lastPackage(this)}"
+            "最近检测应用：${StatsStore.lastPackage(this)}\n\n" +
+            "—— 诊断数据 ——\n" +
+            "收到界面事件：${StatsStore.eventCount(this)} 次\n" +
+            "识别到跳过文字：${StatsStore.skipTextCount(this)} 次\n" +
+            "找到可点击控件：${StatsStore.clickableCount(this)} 次\n" +
+            "手势完成：${StatsStore.gestureCount(this)} 次"
+
         if (::protectionSwitch.isInitialized) {
             protectionSwitch.isChecked = StatsStore.isEnabled(this)
         }
     }
 
     private fun isAccessibilityEnabled(): Boolean {
-        val expected = ComponentName(this, AdAccessibilityService::class.java).flattenToString()
+        val expected = ComponentName(
+            this,
+            AdAccessibilityService::class.java
+        ).flattenToString()
+
         val enabled = Settings.Secure.getString(
             contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
-        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+
+        return enabled.split(':').any {
+            it.equals(expected, ignoreCase = true)
+        }
     }
 
-    private fun addButton(parent: LinearLayout, label: String, action: () -> Unit) {
+    private fun addButton(
+        parent: LinearLayout,
+        label: String,
+        action: () -> Unit
+    ) {
         val button = Button(this).apply {
             text = label
             isAllCaps = false
