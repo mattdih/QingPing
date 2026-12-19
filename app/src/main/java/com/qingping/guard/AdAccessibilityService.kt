@@ -11,6 +11,9 @@ import java.util.Locale
 
 class AdAccessibilityService : AccessibilityService() {
 
+    private var lastScanAt = 0L
+    private var lastScanPackage = ""
+
     private var lastActionKey = ""
     private var lastActionAt = 0L
 
@@ -26,13 +29,20 @@ class AdAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || !StatsStore.isEnabled(this)) return
 
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
-
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName || pkg == "android") return
 
+        val now = System.currentTimeMillis()
+
+        // 先记录收到的界面事件，避免因识别不到按钮而一直显示 0。
+        if (pkg != lastScanPackage || now - lastScanAt >= 1500L) {
+            lastScanPackage = pkg
+            lastScanAt = now
+            StatsStore.detected(this, pkg)
+        }
+
         val root = rootInActiveWindow ?: return
+
         val candidates = mutableListOf<AccessibilityNodeInfo>()
         collectNodes(root, candidates, 0)
 
@@ -46,17 +56,13 @@ class AdAccessibilityService : AccessibilityService() {
 
         val bounds = Rect()
         candidate.getBoundsInScreen(bounds)
-
         if (bounds.isEmpty) return
 
-        val now = System.currentTimeMillis()
-        val actionKey = "$pkg|${getLabel(candidate)}|${bounds}"
+        val actionKey = "$pkg|${getLabel(candidate)}|$bounds"
         if (actionKey == lastActionKey && now - lastActionAt < 3000L) return
 
         lastActionKey = actionKey
         lastActionAt = now
-
-        StatsStore.detected(this, pkg)
 
         val clickable = findClickableAncestor(candidate)
 
@@ -67,12 +73,9 @@ class AdAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 控件无法直接点击时，尝试点击“跳过”文字所在位置。
-        val x = bounds.exactCenterX()
-        val y = bounds.exactCenterY()
-
+        // 无法通过控件点击时，尝试点击文字所在位置。
         val path = Path().apply {
-            moveTo(x, y)
+            moveTo(bounds.exactCenterX(), bounds.exactCenterY())
         }
 
         val gesture = GestureDescription.Builder()
@@ -81,11 +84,21 @@ class AdAccessibilityService : AccessibilityService() {
             )
             .build()
 
-        val dispatched = dispatchGesture(gesture, null, null)
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    StatsStore.success(this@AdAccessibilityService)
+                }
 
-        if (dispatched) {
-            StatsStore.success(this)
-        } else {
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    StatsStore.failed(this@AdAccessibilityService)
+                }
+            },
+            null
+        )
+
+        if (!dispatched) {
             StatsStore.failed(this)
         }
     }
@@ -120,20 +133,21 @@ class AdAccessibilityService : AccessibilityService() {
         val label = getLabel(node).lowercase(Locale.ROOT)
 
         if (!node.isEnabled || label.isBlank()) return false
-
         if (unsafeLabels.any { label.contains(it) }) return false
 
         return true
     }
 
-    private fun isTopRight(node: AccessibilityNodeInfo, screen: Rect): Boolean {
+    private fun isTopRight(
+        node: AccessibilityNodeInfo,
+        screen: Rect
+    ): Boolean {
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
 
         if (screen.width() <= 0 || screen.height() <= 0) return false
         if (bounds.isEmpty) return false
 
-        // 限制在右上区域，避免点击页面其他位置。
         return bounds.centerX() > screen.left + screen.width() * 0.55f &&
             bounds.centerY() < screen.top + screen.height() * 0.40f &&
             bounds.width() < screen.width() * 0.35f &&
