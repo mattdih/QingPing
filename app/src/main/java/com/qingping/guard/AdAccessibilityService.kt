@@ -29,12 +29,14 @@ class AdAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || !StatsStore.isEnabled(this)) return
 
+        // 记录服务收到的事件。
+        StatsStore.event(this)
+
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName || pkg == "android") return
 
         val now = System.currentTimeMillis()
 
-        // 先记录收到的界面事件，避免因识别不到按钮而一直显示 0。
         if (pkg != lastScanPackage || now - lastScanAt >= 1500L) {
             lastScanPackage = pkg
             lastScanAt = now
@@ -42,9 +44,14 @@ class AdAccessibilityService : AccessibilityService() {
         }
 
         val root = rootInActiveWindow ?: return
-
         val candidates = mutableListOf<AccessibilityNodeInfo>()
+
         collectNodes(root, candidates, 0)
+
+        // 找到跳过文字。
+        if (candidates.isNotEmpty()) {
+            StatsStore.skipText(this)
+        }
 
         val screen = Rect()
         root.getBoundsInScreen(screen)
@@ -66,14 +73,19 @@ class AdAccessibilityService : AccessibilityService() {
 
         val clickable = findClickableAncestor(candidate)
 
-        if (clickable != null &&
-            clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        ) {
-            StatsStore.success(this)
-            return
+        if (clickable != null) {
+            StatsStore.clickable(this)
+
+            if (clickable.performAction(
+                    AccessibilityNodeInfo.ACTION_CLICK
+                )
+            ) {
+                StatsStore.success(this)
+                return
+            }
         }
 
-        // 无法通过控件点击时，尝试点击文字所在位置。
+        // 控件点击失败时，尝试点击文字所在位置。
         val path = Path().apply {
             moveTo(bounds.exactCenterX(), bounds.exactCenterY())
         }
@@ -87,11 +99,16 @@ class AdAccessibilityService : AccessibilityService() {
         val dispatched = dispatchGesture(
             gesture,
             object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
+                override fun onCompleted(
+                    gestureDescription: GestureDescription?
+                ) {
+                    StatsStore.gesture(this@AdAccessibilityService)
                     StatsStore.success(this@AdAccessibilityService)
                 }
 
-                override fun onCancelled(gestureDescription: GestureDescription?) {
+                override fun onCancelled(
+                    gestureDescription: GestureDescription?
+                ) {
                     StatsStore.failed(this@AdAccessibilityService)
                 }
             },
