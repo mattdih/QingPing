@@ -2,6 +2,8 @@
 package com.qingping.guard
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -37,17 +39,18 @@ class AdAccessibilityService : AccessibilityService() {
         val screen = Rect()
         root.getBoundsInScreen(screen)
 
-        val skipNode = candidates
+        val candidate = candidates
             .filter { isSafeSkipNode(it) }
-            .filter { findClickableAncestor(it) != null }
-            .sortedByDescending { isTopRight(it, screen) }
-            .firstOrNull() ?: return
+            .filter { isTopRight(it, screen) }
+            .maxByOrNull { getLabel(it).length } ?: return
 
-        val clickable = findClickableAncestor(skipNode) ?: return
+        val bounds = Rect()
+        candidate.getBoundsInScreen(bounds)
+
+        if (bounds.isEmpty) return
 
         val now = System.currentTimeMillis()
-        val actionKey = "$pkg|${getLabel(skipNode)}"
-
+        val actionKey = "$pkg|${getLabel(candidate)}|${bounds}"
         if (actionKey == lastActionKey && now - lastActionAt < 3000L) return
 
         lastActionKey = actionKey
@@ -55,11 +58,32 @@ class AdAccessibilityService : AccessibilityService() {
 
         StatsStore.detected(this, pkg)
 
-        val clicked = clickable.performAction(
-            AccessibilityNodeInfo.ACTION_CLICK
-        )
+        val clickable = findClickableAncestor(candidate)
 
-        if (clicked) {
+        if (clickable != null &&
+            clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        ) {
+            StatsStore.success(this)
+            return
+        }
+
+        // 控件无法直接点击时，尝试点击“跳过”文字所在位置。
+        val x = bounds.exactCenterX()
+        val y = bounds.exactCenterY()
+
+        val path = Path().apply {
+            moveTo(x, y)
+        }
+
+        val gesture = GestureDescription.Builder()
+            .addStroke(
+                GestureDescription.StrokeDescription(path, 0, 80)
+            )
+            .build()
+
+        val dispatched = dispatchGesture(gesture, null, null)
+
+        if (dispatched) {
             StatsStore.success(this)
         } else {
             StatsStore.failed(this)
@@ -107,9 +131,13 @@ class AdAccessibilityService : AccessibilityService() {
         node.getBoundsInScreen(bounds)
 
         if (screen.width() <= 0 || screen.height() <= 0) return false
+        if (bounds.isEmpty) return false
 
+        // 限制在右上区域，避免点击页面其他位置。
         return bounds.centerX() > screen.left + screen.width() * 0.55f &&
-            bounds.centerY() < screen.top + screen.height() * 0.40f
+            bounds.centerY() < screen.top + screen.height() * 0.40f &&
+            bounds.width() < screen.width() * 0.35f &&
+            bounds.height() < screen.height() * 0.18f
     }
 
     private fun findClickableAncestor(
